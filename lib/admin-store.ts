@@ -1,6 +1,7 @@
 import { randomUUID, timingSafeEqual, createHash } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { AccountError, accountDb, emailAddress } from './accounts';
+import { getPepTalkRoster } from './peptalk-auth';
 
 function safeEqual(a: string, b: string) {
     const ha = createHash('sha256').update(a).digest();
@@ -178,6 +179,46 @@ export async function getGodViewData() {
 
     const smtpReady = Boolean(process.env.SMTP_USER?.trim() && process.env.SMTP_PASS?.trim());
     const resendReady = Boolean(process.env.RESEND_API_KEY?.trim());
+    const pepTalk = await getPepTalkRoster();
+
+    const localRoster = rosterRes.rows.map(r => ({
+        email: String(r.email),
+        name: String(r.name),
+        role: String(r.role),
+        status: 'active',
+        currentPassword: config.password || '',
+        addedAt: Number(r.added_at),
+        lastSentAt: r.last_sent_at ? Number(r.last_sent_at) : null,
+        lastStatus: r.last_status ? String(r.last_status) : null,
+        lastWeekLabel: r.last_week_label ? String(r.last_week_label) : null,
+        source: 'local'
+    }));
+
+    const mailByEmail = new Map<string, { sentAt: number; status: string; weekLabel: string }>();
+    for (const m of mailLogs) {
+        if (!mailByEmail.has(m.recipientEmail)) {
+            mailByEmail.set(m.recipientEmail, { sentAt: m.sentAt, status: m.status, weekLabel: m.weekLabel });
+        }
+    }
+
+    const syncedRoster = pepTalk.connected && pepTalk.staff.length
+        ? pepTalk.staff.map(s => {
+            const log = mailByEmail.get(s.email);
+            const pepNotified = s.lastNotifiedAt ? Date.parse(s.lastNotifiedAt) : null;
+            return {
+                email: s.email,
+                name: s.name,
+                role: s.role,
+                status: s.status,
+                currentPassword: s.currentPassword,
+                addedAt: 0,
+                lastSentAt: log?.sentAt || (Number.isFinite(pepNotified) ? pepNotified : null),
+                lastStatus: log?.status || (s.lastNotifiedAt ? 'sent' : null),
+                lastWeekLabel: log?.weekLabel || pepTalk.weekLabel || null,
+                source: 'peptalk'
+            };
+        })
+        : localRoster;
 
     return {
         summary: {
@@ -186,7 +227,8 @@ export async function getGodViewData() {
             totalQuestions,
             totalEmailsSent: sentCount,
             lastMailAt,
-            mailProvider: smtpReady ? 'gmail-smtp' : resendReady ? 'resend' : 'unconfigured'
+            mailProvider: smtpReady ? 'gmail-smtp' : resendReady ? 'resend' : 'unconfigured',
+            pepTalkSynced: pepTalk.connected && pepTalk.staff.length > 0
         },
         weeklyConfig: config,
         users,
@@ -199,15 +241,7 @@ export async function getGodViewData() {
             status: String(r.status || ''),
             createdAt: Number(r.created_at)
         })),
-        roster: rosterRes.rows.map(r => ({
-            email: String(r.email),
-            name: String(r.name),
-            role: String(r.role),
-            addedAt: Number(r.added_at),
-            lastSentAt: r.last_sent_at ? Number(r.last_sent_at) : null,
-            lastStatus: r.last_status ? String(r.last_status) : null,
-            lastWeekLabel: r.last_week_label ? String(r.last_week_label) : null
-        })),
+        roster: syncedRoster,
         mailLogs
     };
 }

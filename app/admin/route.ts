@@ -133,10 +133,11 @@ export async function GET() {
         <div style="display:flex;gap:0.6rem;margin-bottom:0.85rem;flex-wrap:wrap;align-items:center">
           <button id="sendSelectedBtn" class="btn btn-primary">Send Weekly Password to Selected</button>
           <span id="providerBadge" class="pill pill-muted"></span>
+          <span id="syncBadge" class="pill pill-muted"></span>
         </div>
         <div id="mailStatus" class="msg"></div>
         <table>
-          <thead><tr><th><input type="checkbox" id="selectAll"></th><th>Email</th><th>Name</th><th>Role</th><th>Last Sent</th><th>Last Week Sent</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th><input type="checkbox" id="selectAll"></th><th>Email</th><th>Name</th><th>Role</th><th>This Week&apos;s Password</th><th>Access</th><th>Last Sent</th><th></th></tr></thead>
           <tbody id="rosterBody"></tbody>
         </table>
       </div>
@@ -179,6 +180,14 @@ export async function GET() {
     document.getElementById('kMails').textContent = data.summary.totalEmailsSent;
     document.getElementById('kLastMail').textContent = data.summary.lastMailAt ? 'Last: ' + fmt(data.summary.lastMailAt) : 'No emails sent yet';
     document.getElementById('providerBadge').textContent = 'Provider: ' + data.summary.mailProvider;
+    const syncEl = document.getElementById('syncBadge');
+    if (data.summary.pepTalkSynced) {
+      syncEl.className = 'pill pill-ok';
+      syncEl.textContent = '● Synced with PepTalk Firebase Roster';
+    } else {
+      syncEl.className = 'pill pill-muted';
+      syncEl.textContent = 'Local Roster (add FIREBASE_* env vars to sync PepTalk)';
+    }
 
     document.getElementById('weeklyPassInput').value = data.weeklyConfig.password || '';
     document.getElementById('weekLabelInput').value = data.weeklyConfig.weekLabel || '';
@@ -192,7 +201,7 @@ export async function GET() {
     ).join('') || '<tr><td colspan="4" class="sub">No questions asked yet.</td></tr>';
 
     document.getElementById('rosterBody').innerHTML = data.roster.map(r =>
-      '<tr><td><input type="checkbox" class="r-check" value="' + esc(r.email) + '"></td><td><strong>' + esc(r.email) + '</strong></td><td>' + esc(r.name) + '</td><td>' + esc(r.role) + '</td><td>' + fmt(r.lastSentAt) + '</td><td>' + esc(r.lastWeekLabel || '—') + '</td><td>' + (r.lastStatus ? '<span class="pill ' + (r.lastStatus === 'sent' ? 'pill-ok' : 'pill-err') + '">' + esc(r.lastStatus) + '</span>' : '<span class="pill pill-muted">Never sent</span>') + '</td><td><button class="btn btn-danger" onclick="removeMember(\\'' + esc(r.email) + '\\')">Remove</button></td></tr>'
+      '<tr><td><input type="checkbox" class="r-check" value="' + esc(r.email) + '"></td><td><strong>' + esc(r.email) + '</strong></td><td>' + esc(r.name) + '</td><td>' + esc(r.role) + '</td><td><code>' + esc(r.currentPassword || '—') + '</code></td><td><span class="pill ' + (r.status === 'suspended' ? 'pill-err' : 'pill-ok') + '">' + esc(r.status || 'active') + '</span></td><td>' + fmt(r.lastSentAt) + '</td><td>' + (r.source === 'peptalk' ? '<span class="sub">Managed in PepTalk</span>' : '<button class="btn btn-danger" onclick="removeMember(\\'' + esc(r.email) + '\\')">Remove</button>') + '</td></tr>'
     ).join('') || '<tr><td colspan="8" class="sub">No roster members added yet.</td></tr>';
 
     document.getElementById('logsBody').innerHTML = data.mailLogs.map(m =>

@@ -26,6 +26,40 @@ function safeEqual(a: string, b: string) {
     return timingSafeEqual(ha, hb);
 }
 
+export interface PepTalkStaffMember {
+    email: string;
+    name: string;
+    role: string;
+    status: string;
+    currentPassword: string;
+    lastNotifiedAt: string | null;
+}
+
+export async function getPepTalkRoster(): Promise<{ connected: boolean; staff: PepTalkStaffMember[]; weekLabel?: string }> {
+    const firestore = getPepTalkFirestore();
+    if (!firestore) return { connected: false, staff: [] };
+    try {
+        const snap = await firestore.collection('peptalk').doc('roster').get();
+        if (!snap.exists) return { connected: true, staff: [] };
+        const data = snap.data() as {
+            staff?: Array<{ email?: string; name?: string; role?: string; status?: string; currentPassword?: string; lastNotifiedAt?: string }>;
+            weeklyAccess?: { currentPassword?: string; weekLabel?: string };
+        };
+        const fallbackPass = String(data?.weeklyAccess?.currentPassword || '');
+        const staff: PepTalkStaffMember[] = (Array.isArray(data?.staff) ? data.staff : []).map(m => ({
+            email: String(m.email || '').trim().toLowerCase(),
+            name: String(m.name || ''),
+            role: String(m.role || 'Clinician'),
+            status: String(m.status || 'active'),
+            currentPassword: String(m.currentPassword || fallbackPass),
+            lastNotifiedAt: m.lastNotifiedAt ? String(m.lastNotifiedAt) : null
+        })).filter(m => m.email);
+        return { connected: true, staff, weekLabel: data?.weeklyAccess?.weekLabel };
+    } catch {
+        return { connected: false, staff: [] };
+    }
+}
+
 export type PepTalkAuthResult =
     | { configured: false }
     | { configured: true; ok: true; name: string; role: string }
