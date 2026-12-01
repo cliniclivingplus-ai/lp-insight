@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { issueSession, sessionCookie } from '../../../lib/session';
 import { AccountError, CLINIC_DOMAIN, accountDb, checkPassword, emailAddress, passwordHash, sameOrigin } from '../../../lib/accounts';
 import { matchesWeeklyPassword } from '../../../lib/admin-store';
+import { verifyPepTalkStaffLogin } from '../../../lib/peptalk-auth';
 import { query } from '../../../lib/turso';
 
 export const runtime = 'nodejs';
@@ -58,31 +59,46 @@ export async function POST(request: Request) {
             return fail('Please enter a valid @' + CLINIC_DOMAIN + ' email address.', 400);
         }
 
+        // 1. Check PepTalk's Firebase roster first (single source of truth for per-doctor weekly passwords & status)
+        const pepTalk = await verifyPepTalkStaffLogin(email, password);
+        if (pepTalk.configured && !pepTalk.ok && pepTalk.suspended) {
+            return fail(pepTalk.error || 'Your clinic account is currently suspended.', 403);
+        }
+
         let row = (await accountDb().execute({
             sql: 'SELECT id,password_hash,session_version FROM lp_users WHERE email=?',
             args: [email]
         })).rows[0];
 
-        const personalOk = await checkPassword(
+        const pepTalkOk = pepTalk.configured && pepTalk.ok;
+        const personalOk = !pepTalkOk && (await checkPassword(
             password,
             String(row?.password_hash || 'scrypt:' + '0'.repeat(32) + ':' + '0'.repeat(128))
-        );
-        const weeklyOk = !personalOk && (await matchesWeeklyPassword(password));
+        ));
+        const weeklyOk = !pepTalkOk && !personalOk && (await matchesWeeklyPassword(password));
 
-        if (!personalOk && !weeklyOk) {
+        if (!pepTalkOk && !personalOk && !weeklyOk) {
             await query('INSERT INTO lp_login_attempts(created_at) VALUES(?)', [now]);
             return fail('Authentication failed. Check your clinic email and weekly password, then try again.', 401);
         }
 
-        if (!row && weeklyOk) {
+        if (!row && (pepTalkOk || weeklyOk)) {
             const id = randomUUID();
-            const displayName = email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+            const displayName = pepTalkOk
+                ? pepTalk.name
+                : email.split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
             const placeholderHash = await passwordHash(randomUUID() + randomUUID());
             await accountDb().execute({
                 sql: 'INSERT INTO lp_users(id,email,name,password_hash,created_at) VALUES(?,?,?,?,?)',
                 args: [id, email, displayName, placeholderHash, now]
             });
             row = { id, password_hash: placeholderHash, session_version: 1 } as any;
+        } else if (row && pepTalkOk) {
+            // Keep display name in sync with PepTalk roster
+            await accountDb().execute({
+                sql: 'UPDATE lp_users SET name=? WHERE id=?',
+                args: [pepTalk.name, String(row.id)]
+            }).catch(() => {});
         }
 
         const maxAge = rememberMe ? 7 * 24 * 60 * 60 : 28800;
