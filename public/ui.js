@@ -69,4 +69,43 @@
   // Shared library: importing happens elsewhere, so hide the leftover upload area.
   const drop = $('drop');
   if (drop) drop.hidden = true;
+
+  // Deep-link redirect support from LP Clinical Hub (?chunk=..., ?doc=...&page=..., ?q=...)
+  const params = new URLSearchParams(window.location.search);
+  const dlChunk = params.get('chunk');
+  const dlDoc = params.get('doc');
+  const dlPage = Number(params.get('page')) || 1;
+  const dlQuery = params.get('q');
+
+  if (dlChunk) {
+    setTimeout(async () => {
+      try {
+        const res = await fetch('/api/source?chunk=' + encodeURIComponent(dlChunk));
+        if (res.ok) {
+          const chunkData = await res.json();
+          if (typeof showCloudSource === 'function') showCloudSource(chunkData);
+        }
+      } catch {
+        // Ignore if user needs to sign in first
+      }
+    }, 350);
+  } else if (dlDoc) {
+    setTimeout(() => {
+      if (typeof view === 'function') view('library');
+      if (typeof openLibraryDoc === 'function') openLibraryDoc(dlDoc, dlPage);
+    }, 350);
+  } else if (dlQuery) {
+    const fillWhenReady = setInterval(() => {
+      const qBox = $('question');
+      if (qBox && !qBox.disabled) {
+        clearInterval(fillWhenReady);
+        qBox.value = dlQuery;
+        qBox.focus();
+        if (params.get('autorun') === '1') {
+          $('askForm')?.requestSubmit();
+        }
+      }
+    }, 250);
+    setTimeout(() => clearInterval(fillWhenReady), 8000);
+  }
 })();
